@@ -115,49 +115,84 @@ export async function initDb() {
       spoilage_score numeric
     );`,
 
+    `create table if not exists items (
+      id uuid primary key default gen_random_uuid(),
+      device_id uuid references devices(id) on delete cascade,
+      name text not null,
+      brand text,
+      barcode text,
+      mfd date,
+      expd date,
+      quantity numeric default 1,
+      unit text default 'unit',
+      status text default 'ok', -- ok | expiring_soon | expired | consumed | spoilt
+      source text default 'manual', -- manual | barcode | vision
+      notes text,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );`,
+
     `create index if not exists idx_readings_device_ts on dht11_readings(device_id, ts desc);`,
     `create index if not exists idx_mq2_device_ts on mq2_readings(device_id, ts desc);`,
     `create index if not exists idx_hx_device_ts on hx711_readings(device_id, ts desc);`,
     `create index if not exists idx_webcam_device_ts on webcam_analyses(device_id, ts desc);`,
     `create index if not exists idx_outputs_device_ts on outputs(device_id, ts desc);`,
+    `create index if not exists idx_items_device on items(device_id);`,
+    `create index if not exists idx_items_device_status on items(device_id, status);`,
+    `create index if not exists idx_items_device_expd on items(device_id, expd);`,
 
-    `create or replace view device_latest_snapshot as
-     with dht as (
-       select distinct on (device_id) * from dht11_readings order by device_id, ts desc
-     ), mq as (
-       select distinct on (device_id) * from mq2_readings order by device_id, ts desc
-     ), hx as (
-       select distinct on (device_id) * from hx711_readings order by device_id, ts desc
-     ), cam as (
-       select distinct on (device_id) * from webcam_analyses order by device_id, ts desc
-     ), outp as (
-       select distinct on (device_id) * from outputs order by device_id, ts desc
-     )
-     select
-       d.id as device_id,
-       d.name,
-       d.location_label, d.location_lat, d.location_lng,
-       d.last_seen_at,
-       dc.food_category, dc.temp_threshold_c, dc.humidity_threshold, dc.gas_ppm_threshold, dc.weight_min_g,
-       dht.ts as dht_ts, dht.temperature_c, dht.humidity,
-       mq.ts as mq2_ts, mq.gas_ppm, mq.raw_adc,
-       hx.ts as hx_ts, hx.weight_g, hx.raw_value, hx.calibrated,
-       cam.ts as cam_ts, cam.is_spoilt, cam.summary as cam_summary, cam.image_url,
-       outp.ts as out_ts, outp.led_on, outp.buzzer_on, outp.spoilage_score
-     from devices d
-     left join device_configs dc on dc.device_id = d.id
-     left join dht on dht.device_id = d.id
-     left join mq on mq.device_id = d.id
-     left join hx on hx.device_id = d.id
-     left join cam on cam.device_id = d.id
-     left join outp on outp.device_id = d.id;`,
+    `drop view if exists device_latest_snapshot;`,
+    `create view device_latest_snapshot as
+      select
+        d.id as device_id,
+        d.name,
+        d.location_label, d.location_lat, d.location_lng,
+        d.last_seen_at,
+        dc.food_category, dc.temp_threshold_c, dc.humidity_threshold, dc.gas_ppm_threshold, dc.weight_min_g,
+        dht.ts as dht_ts, dht.temperature_c, dht.humidity,
+        mq.ts as mq2_ts, mq.gas_ppm, mq.raw_adc,
+        hx.ts as hx_ts, hx.weight_g, hx.raw_value, hx.calibrated,
+        cam.ts as cam_ts, cam.is_spoilt, cam.summary as cam_summary, cam.image_url,
+        outp.ts as out_ts, outp.led_on, outp.buzzer_on, outp.spoilage_score
+      from devices d
+      left join device_configs dc on dc.device_id = d.id
+      left join lateral (
+        select * from dht11_readings r
+        where r.device_id = d.id
+        order by r.ts desc
+        limit 1
+      ) dht on true
+      left join lateral (
+        select * from mq2_readings r
+        where r.device_id = d.id
+        order by r.ts desc
+        limit 1
+      ) mq on true
+      left join lateral (
+        select * from hx711_readings r
+        where r.device_id = d.id
+        order by r.ts desc
+        limit 1
+      ) hx on true
+      left join lateral (
+        select * from webcam_analyses r
+        where r.device_id = d.id
+        order by r.ts desc
+        limit 1
+      ) cam on true
+      left join lateral (
+        select * from outputs r
+        where r.device_id = d.id
+        order by r.ts desc
+        limit 1
+      ) outp on true;`,
   ];
 
   for (const s of statements) {
     try {
       await pool.query(s);
     } catch (e) {
-      console.error("Migration failed for statement:", s);
+      console.error("Migration failed for statement:", s.split("\n")[0]);
       throw e;
     }
   }

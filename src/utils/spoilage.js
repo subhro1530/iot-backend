@@ -32,3 +32,16 @@ export function scoreToAlerts(score) {
     buzzer_on: score >= 70,
   };
 }
+
+export function classifyExpiry(expd) {
+  if (!expd) return { status: "ok", daysDiff: null };
+  const d = new Date(expd);
+  const today = new Date();
+  const diffDays = Math.floor(
+    (d.setHours(0, 0, 0, 0) - today.setHours(0, 0, 0, 0)) /
+      (1000 * 60 * 60 * 24)
+  );
+  if (diffDays < 0) return { status: "expired", daysDiff: diffDays };
+  if (diffDays <= 2) return { status: "expiring_soon", daysDiff: diffDays };
+  return { status: "ok", daysDiff: diffDays };
+}

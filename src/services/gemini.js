@@ -40,3 +40,34 @@ Return JSON like {"isSpoilt": true/false, "summary": "text"}.
     return { isSpoilt: null, summary: text.slice(0, 500) };
   }
 }
+
+export async function summarizeVisionItems(payload) {
+  if (!model) return "Detected items recorded.";
+  const prompt = `Summarize items added to a smart kitchen shelf in one sentence.
+Items JSON: ${JSON.stringify(payload.items).slice(0, 4000)}`;
+  const res = await model.generateContent(prompt);
+  return res.response.text().trim();
+}
+
+export async function agentAnswer({ snapshot, items, question, actions }) {
+  if (!model) {
+    return {
+      answer: "AI unavailable. You have " + items.length + " items.",
+      facts: { items_count: items.length },
+      actions_taken: [],
+    };
+  }
+  const sys = `
+You are a helpful kitchen shelf agent. Use provided JSON facts only. If expiry passed, advise buzzer.
+Be concise (<=120 words). If actions include "check_expiry", flag expiring/expired items. If "suggest_recipe", suggest 1 dish.
+Return a short natural answer.`;
+  const data = { snapshot, items: items.slice(0, 100) };
+  const user = `Question: ${question}\nActions: ${JSON.stringify(
+    actions || []
+  )}\nData: ${JSON.stringify(data).slice(0, 6000)}`;
+  const res = await model.generateContent([{ text: sys }, { text: user }]);
+  return {
+    answer: res.response.text().trim() || "No answer",
+    actions_taken: actions || [],
+  };
+}
